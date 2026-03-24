@@ -17,7 +17,42 @@ class BioComponent(nn.Module):
             return result
         return wrapper
 
-# --- Critical dendrite (STDP + homeostatic scaling) ---
+# --- Standard LIF soma (with latency monitor) ---
+class ModelSoma(BioComponent):
+    """Leaky‑Integrate‑and‑Fire neuron with refractory period."""
+    def __init__(self, v_rest=-70.0, v_thresh=-50.0, v_reset=-75.0, tau_m=20.0, t_ref=5.0):
+        super().__init__()
+        self.v_rest, self.v_thresh, self.v_reset = v_rest, v_thresh, v_reset
+        self.tau_m, self.t_ref = tau_m, t_ref
+        self.register_buffer('v', torch.tensor(v_rest))
+        self.register_buffer('last_spike_time', torch.tensor(-1e9))
+
+    @BioComponent.monitor
+    def forward(self, current_input, current_time, dt):
+        if current_time - self.last_spike_time < self.t_ref:
+            self.v.fill_(self.v_reset)
+            return 0.0
+        dv = (-(self.v - self.v_rest) + current_input) * (dt / self.tau_m)
+        self.v += dv
+        if self.v >= self.v_thresh:
+            self.v.fill_(self.v_reset)
+            self.last_spike_time.fill_(current_time)
+            return 1.0
+        return 0.0
+
+# --- Optional axonal delay component ---
+class ModelAxon(BioComponent):
+    """Implements a FIFO queue to model transmission delay."""
+    def __init__(self, delay_ms, dt):
+        super().__init__()
+        self.delay_steps = int(delay_ms / dt)
+        self.queue = deque([0.0] * self.delay_steps, maxlen=self.delay_steps + 1)
+
+    @BioComponent.monitor
+    def forward(self, spike):
+        self.queue.append(spike)
+        return self.queue.popleft()
+
 class CriticalDendriticTree(BioComponent):
     """Handles reception, STDP, homeostatic scaling, and structural pruning.
     Supports excitatory (default) and inhibitory neurons via `is_inhibitory` flag.
@@ -29,7 +64,8 @@ class CriticalDendriticTree(BioComponent):
         self.weights = nn.Parameter(torch.full((input_dim,), initial_val) + torch.randn(input_dim) * 2.0)
         self.register_buffer('pre_trace', torch.zeros(input_dim))
         self.tau_stdp = 20.0
-        self.target_firing_rate = 0.05  # target 5% activity
+        self.target_firing_rate = 0.2  # target 20% activity
+        self.homeostatic_coeff = 0.05  # stronger scaling
 
     def forward(self, x, dt):
         # Temporal trace update
@@ -44,9 +80,9 @@ class CriticalDendriticTree(BioComponent):
             self.weights.data += delta * self.pre_trace
         # Homeostatic scaling
         scaling = self.target_firing_rate / (network_activity_avg + 1e-6)
-        self.weights.data *= (1.0 + 0.01 * (scaling - 1.0))
+        self.weights.data *= (1.0 + self.homeostatic_coeff * (scaling - 1.0))
         # Structural pruning
-        self.weights.data[torch.abs(self.weights.data) < 0.1] = 0.0
+        self.weights.data[torch.abs(self.weights.data) < self.prune_threshold] = 0.0
 
 # --- Standard LIF soma (with latency monitor) ---
 class ModelSoma(BioComponent):
@@ -101,13 +137,18 @@ class UnifiedNeuron(nn.Module):
     use_axon_delay: bool
         Whether to include the Axon delay component.
     """
-    def __init__(self, neuron_id: int, input_dim: int, dt: float = 1.0, use_axon_delay: bool = True):
+    def __init__(self, neuron_id: int, input_dim: int, dt: float = 1.0, use_axon_delay: bool = True,
+                 target_firing_rate: float = 0.2, homeostatic_coeff: float = 0.2, prune_threshold: float = 0.05):
         super().__init__()
         self.neuron_id = neuron_id
         self.dt = dt
         self.use_axon_delay = use_axon_delay
         # Critical dendrite includes STDP, homeostatic scaling, structural pruning, and handles inhibitory flags internally.
         self.dendrite = CriticalDendriticTree(input_dim)
+        # Set scaling parameters on dendrite
+        self.dendrite.target_firing_rate = target_firing_rate
+        self.dendrite.homeostatic_coeff = homeostatic_coeff
+        self.dendrite.prune_threshold = prune_threshold
         # Standard LIF soma with latency monitoring.
         self.soma = ModelSoma()
         # Optional axon delay.

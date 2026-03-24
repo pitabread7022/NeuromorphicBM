@@ -18,7 +18,8 @@ class UnifiedNetwork(nn.Module):
     use_axon_delay: bool, default True
         Whether each neuron includes an axonal delay component.
     """
-    def __init__(self, num_neurons: int = 25, dt: float = 1.0, exc_inhib_ratio: float = 0.8, use_axon_delay: bool = True):
+    def __init__(self, num_neurons: int = 25, dt: float = 1.0, exc_inhib_ratio: float = 0.8, use_axon_delay: bool = True,
+                 target_firing_rate: float = 0.2, homeostatic_coeff: float = 0.2, prune_threshold: float = 0.05):
         super().__init__()
         self.num_neurons = num_neurons
         self.dt = dt
@@ -28,7 +29,8 @@ class UnifiedNetwork(nn.Module):
         self.is_inhibitory = [True if i % int(1 / (1 - exc_inhib_ratio)) == 0 else False for i in range(num_neurons)]
         # Create neurons.
         self.neurons = nn.ModuleList([
-            UnifiedNeuron(i, num_neurons, dt=dt, use_axon_delay=self.use_axon_delay)
+            UnifiedNeuron(i, num_neurons, dt=dt, use_axon_delay=self.use_axon_delay,
+                          target_firing_rate=target_firing_rate, homeostatic_coeff=homeostatic_coeff, prune_threshold=prune_threshold)
             for i in range(num_neurons)
         ])
         # Random recurrent connectivity (binary mask).

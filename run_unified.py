@@ -3,6 +3,7 @@ import torch
 import numpy as np
 import matplotlib.pyplot as plt
 from src.unified_network import UnifiedNetwork
+from src.logger_util import get_logger
 
 def visualize_unified(network, steps):
     v_hist = np.array(network.history['v']).T  # shape: (num_neurons, steps)
@@ -62,11 +63,19 @@ def main():
     parser.add_argument('--neurons', type=int, default=25, help='Number of neurons')
     parser.add_argument('--steps', type=int, default=500, help='Simulation steps')
     parser.add_argument('--dt', type=float, default=1.0, help='Time step')
-    parser.add_argument('--exc_inhib_ratio', type=float, default=0.8, help='Excitatory proportion (0‑1)')
+    parser.add_argument('--exc_inhib_ratio', type=float, default=0.81, help='Excitatory proportion (0‑1)')
     parser.add_argument('--axon_delay', type=str, default='true', help='Enable axonal delay (true/false)')
+    parser.add_argument('--target_firing_rate', type=float, default=0.2, help='Desired average firing rate (fraction of neurons)')
+    parser.add_argument('--homeostatic_coeff', type=float, default=0.2, help='Strength of homeostatic scaling')
+    parser.add_argument('--prune_threshold', type=float, default=0.05, help='Weight pruning threshold')
     args = parser.parse_args()
     use_axon = args.axon_delay.lower() == 'true'
-    net = UnifiedNetwork(num_neurons=args.neurons, dt=args.dt, exc_inhib_ratio=args.exc_inhib_ratio, use_axon_delay=use_axon)
+    net = UnifiedNetwork(num_neurons=args.neurons, dt=args.dt, exc_inhib_ratio=args.exc_inhib_ratio,
+                        use_axon_delay=use_axon, target_firing_rate=args.target_firing_rate,
+                        homeostatic_coeff=args.homeostatic_coeff, prune_threshold=args.prune_threshold)
+    # Set up logger
+    logger = get_logger()
+    logger.info({"event": "simulation_start", "neurons": args.neurons, "steps": args.steps, "dt": args.dt, "exc_inhib_ratio": args.exc_inhib_ratio, "axon_delay": use_axon})
     for t in range(args.steps):
         ext_in = torch.zeros(args.neurons)
         # Pulse patterns similar to both demos
@@ -77,8 +86,24 @@ def main():
         if t % 50 == 0:
             idx = np.random.randint(0, args.neurons)
             ext_in[idx] = 40.0
-        net.step(ext_in)
+        try:
+            net.step(ext_in)
+            # Gather step metrics
+            total_latency = net.history['latencies'][-1]
+            spikes = net.history['spikes'][-1]
+            avg_activity = float(np.mean(spikes))
+            spike_count = int(np.sum(spikes))
+            avalanche = net.history['avalanche_sizes'][-1] if net.history['avalanche_sizes'] else 0
+            logger.info({"event": "step_complete", "step": t, "total_latency_ms": total_latency, "avg_activity": avg_activity, "spike_count": spike_count, "avalanche_size": avalanche})
+        except Exception as e:
+            logger.error({"event": "step_error", "step": t, "error": str(e)})
+            raise
     visualize_unified(net, args.steps)
+    # Summarise logs and clean up
+    from src.log_summarizer import main as summarise_logs
+    summarise_logs()
+    logger.info({"event": "summary_generated", "status": "complete"})
+    logger.info({"event": "simulation_end", "steps": args.steps, "final_latency_ms": net.history['latencies'][-1]})
 
 if __name__ == '__main__':
     main()
