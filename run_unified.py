@@ -55,7 +55,7 @@ def visualize_unified(network, steps):
 
     plt.tight_layout()
     plt.savefig('unified_dynamics.png')
-    plt.show()
+    # plt.show()
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
     parser.add_argument('--neurons', type=int, default=25, help='Number of neurons')
     parser.add_argument('--steps', type=int, default=500, help='Simulation steps')
     parser.add_argument('--dt', type=float, default=1.0, help='Time step')
-    parser.add_argument('--exc_inhib_ratio', type=float, default=0.81, help='Excitatory proportion (0‑1)')
+    parser.add_argument('--exc_inhib_ratio', type=float, default=0.83, help='Excitatory proportion (0‑1)')
     parser.add_argument('--axon_delay', type=str, default='true', help='Enable axonal delay (true/false)')
     parser.add_argument('--target_firing_rate', type=float, default=0.2, help='Desired average firing rate (fraction of neurons)')
     parser.add_argument('--homeostatic_coeff', type=float, default=0.2, help='Strength of homeostatic scaling')
